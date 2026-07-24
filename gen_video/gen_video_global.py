@@ -1,6 +1,17 @@
 import librosa
 import os
 import torch
+if torch.cuda.is_available() and torch.version.cuda is None:
+    # 1. 假装有一个 CUDA 版本，使 xfuser 的版本检查通过
+    torch.version.cuda = "12.4"
+
+    # 2. 修补 get_arch_list，返回 CUDA 格式的架构列表，避免 _extract_arch_version 索引错误
+    import torch.cuda
+    original_get_arch_list = torch.cuda.get_arch_list
+    def fake_get_arch_list():
+        # 返回一个 CUDA 风格的架构（例如 sm_70），这样 split("_")[1] 就能正常取出数字
+        return ["sm_120"]
+    torch.cuda.get_arch_list = fake_get_arch_list
 import torchvision
 import torch.distributed as dist
 import numpy as np
@@ -117,7 +128,7 @@ def parse_args():
 
 def init_dit_model(args):
     world_size = int(os.environ.get("WORLD_SIZE", 1))
-    assert world_size == 8, "WORLD_SIZE must be 8"
+    assert world_size == 2, "WORLD_SIZE must be 2"
     ## usp config
     ulysses_degree = world_size
     sequence_parallel_degree = world_size
@@ -137,28 +148,33 @@ def init_dit_model(args):
         device="cuda",
         model_configs=[
             ModelConfig(
-                model_id="Wan-AI/Wan-Dancer-14B",
+                path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/global_model.safetensors",
+                model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B",
                 origin_file_pattern="global_model.safetensors",
-                offload_device="cpu",
+                offload_device="cuda",
             ),
             ModelConfig(
-                model_id="Wan-AI/Wan-Dancer-14B",
+                path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/models_t5_umt5-xxl-enc-bf16.pth",
+                model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B",
                 origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth",
                 offload_device="cpu",
             ),
             ModelConfig(
-                model_id="Wan-AI/Wan-Dancer-14B",
+                path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/Wan2.1_VAE.pth",
+                model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B",
                 origin_file_pattern="Wan2.1_VAE.pth",
                 offload_device="cpu",
             ),
             ModelConfig(
-                model_id="Wan-AI/Wan-Dancer-14B",
+                path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth",
+                model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B",
                 origin_file_pattern="models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth",
                 offload_device="cpu",
             ),
         ],
         tokenizer_config=ModelConfig(
-            model_id="Wan-AI/Wan-Dancer-14B", origin_file_pattern="google/umt5-xxl/"
+            path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/google/umt5-xxl/",
+            model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B", origin_file_pattern="google/umt5-xxl/"
         ),
         skip_download=True,
         redirect_common_files=False,
@@ -320,12 +336,9 @@ def gen_video_single(pipe, prompt, input_config):
         else:
             save_video(video, tmp_video_path, fps=FPS, quality=5)
 
-        ## crop generated video
+        ## 直接使用完整 720x1280（9:16 适配抖音），提高码率保证画质
         video = mpy.VideoFileClip(tmp_video_path)
-        croper = mpy.video.fx.Crop(x1=tl_x, y1=tl_y, x2=br_x, y2=br_y)
-        video = croper.apply(video)
-
-        video.write_videofile(save_video_path, codec="libx264", audio_codec="aac")
+        video.write_videofile(save_video_path, codec="libx264", audio_codec="aac", bitrate="8M")
         os.remove(tmp_video_path)
 
 

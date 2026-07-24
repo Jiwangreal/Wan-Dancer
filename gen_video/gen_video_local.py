@@ -3,6 +3,17 @@ import librosa
 import os
 import time
 import torch
+if torch.cuda.is_available() and torch.version.cuda is None:
+    # 1. 假装有一个 CUDA 版本，使 xfuser 的版本检查通过
+    torch.version.cuda = "12.4"
+
+    # 2. 修补 get_arch_list，返回 CUDA 格式的架构列表，避免 _extract_arch_version 索引错误
+    import torch.cuda
+    original_get_arch_list = torch.cuda.get_arch_list
+    def fake_get_arch_list():
+        # 返回一个 CUDA 风格的架构（例如 sm_70），这样 split("_")[1] 就能正常取出数字
+        return ["sm_120"]
+    torch.cuda.get_arch_list = fake_get_arch_list
 import torchvision
 import torch.distributed as dist
 import numpy as np
@@ -336,16 +347,12 @@ def gen_video_single(pipe, prompt, input_config):
         save_video_path = input_config['save_video_path']
         save_video(video, save_video_path, fps=FPS, quality=5)
 
-        ## crop generated video
-        video = mpy.VideoFileClip(save_video_path)
-        croper = mpy.video.fx.Crop(x1=tl_x, y1=tl_y, x2=br_x, y2=br_y)
-        video = croper.apply(video)
-
-        ## add music
+        ## 添加音乐（不裁剪，保持完整 720x1280 适配抖音）
         music_path = input_config['music_path']
+        video = mpy.VideoFileClip(save_video_path)
         video.audio = mpy.AudioFileClip(music_path)
         save_video_path = save_video_path[:-4] + "_music.mp4"
-        video.write_videofile(save_video_path, codec='libx264', audio_codec='aac')
+        video.write_videofile(save_video_path, codec='libx264', audio_codec='aac', bitrate='8M')
 
     dist.barrier(device_ids=[dist.get_rank()])
 
@@ -369,20 +376,24 @@ def init_dit_model(args):
         torch_dtype=torch.bfloat16,
         device="cuda",
         model_configs=[
-            ModelConfig(model_id="Wan-AI/Wan-Dancer-14B", 
-                        origin_file_pattern="local_model.safetensors", 
-                        offload_device="cpu"),
-            ModelConfig(model_id="Wan-AI/Wan-Dancer-14B", 
-                        origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth", 
-                        offload_device="cpu"),
-            ModelConfig(model_id="Wan-AI/Wan-Dancer-14B", 
-                        origin_file_pattern="Wan2.1_VAE.pth", 
-                        offload_device="cpu"),
-            ModelConfig(model_id="Wan-AI/Wan-Dancer-14B", 
-                        origin_file_pattern="models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth", 
-                        offload_device="cpu"),
+            ModelConfig(path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/local_model.safetensors",
+                        model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/",
+                        origin_file_pattern="local_model.safetensors",
+                        offload_device="cuda"),
+            ModelConfig(path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/models_t5_umt5-xxl-enc-bf16.pth",
+                        model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/",
+                        origin_file_pattern="models_t5_umt5-xxl-enc-bf16.pth",
+                        offload_device="cuda"),
+            ModelConfig(path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/Wan2.1_VAE.pth",
+                        model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/",
+                        origin_file_pattern="Wan2.1_VAE.pth",
+                        offload_device="cuda"),
+            ModelConfig(path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth",
+                        model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/",
+                        origin_file_pattern="models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth",
+                        offload_device="cuda"),
         ],
-        tokenizer_config=ModelConfig(model_id="Wan-AI/Wan-Dancer-14B",origin_file_pattern="google/umt5-xxl/"),
+        tokenizer_config=ModelConfig(path="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/google/umt5-xxl/",model_id="/public/home/scnpuabceq/wangji/ai_game/Wan-Dancer/Wan-Dancer-14B/",origin_file_pattern="google/umt5-xxl/"),
         skip_download=True,
         redirect_common_files=False,
         use_usp=True,
